@@ -1,0 +1,9 @@
+
+body {
+  font-family: system-ui, sans-serif;
+}
+
+body.dyslexia {
+  font-family: "OpenDyslexic", Arial;
+  line-height: 1.6;
+}

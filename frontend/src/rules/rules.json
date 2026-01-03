@@ -1,0 +1,141 @@
+[
+  {
+    "name": "Overspending Relative to Income",
+    "priority": 120,
+    "conditions": {
+      "all": [
+        { "fact": "isOverBudget", "operator": "equal", "value": true }
+      ]
+    },
+    "event": {
+      "type": "advice",
+      "params": {
+        "category": "income",
+        "severity": "warning",
+        "message": "Your spending exceeds your income-based limit.",
+        "explanation": [
+          "Your predicted spending is higher than your allowed budget",
+          "This limit is calculated from your income and savings goal",
+          "Sustained overspending may affect financial stability"
+        ],
+        "suppress": ["Healthy Spending", "Savings Opportunity"]
+      }
+    }
+  },
+
+  {
+    "name": "High Spending Warning",
+    "priority": 100,
+    "conditions": {
+      "all": [
+        { "fact": "predictedSpending", "operator": "greaterThan", "value": 30000 }
+      ]
+    },
+    "event": {
+      "type": "advice",
+      "params": {
+        "category": "spending",
+        "severity": "warning",
+        "message": "Your overall spending is high.",
+        "explanation": [
+          "Your total predicted spending exceeded ₹30,000",
+          "High spending may reduce your ability to save"
+        ],
+        "suppress": ["Healthy Spending", "Savings Opportunity"]
+      }
+    }
+  },
+
+  {
+    "name": "Spending Spike Detected",
+    "priority": 80,
+    "conditions": {
+      "all": [
+        { "fact": "spendingSpike", "operator": "equal", "value": true }
+      ]
+    },
+    "event": {
+      "type": "advice",
+      "params": {
+        "category": "trend",
+        "severity": "warning",
+        "message": "Your recent spending has increased sharply.",
+        "explanation": [
+          "Your recent 7-day average is much higher than earlier days",
+          "Sudden spikes can indicate loss of spending control"
+        ],
+        "suppress": ["Healthy Spending"]
+      }
+    }
+  },
+
+  {
+    "name": "High Volatility Warning",
+    "priority": 70,
+    "conditions": {
+      "all": [
+        { "fact": "highVolatility", "operator": "equal", "value": true }
+      ]
+    },
+    "event": {
+      "type": "advice",
+      "params": {
+        "category": "stability",
+        "severity": "warning",
+        "message": "Your spending pattern is inconsistent.",
+        "explanation": [
+          "Daily expenses vary significantly",
+          "Unstable spending makes planning difficult"
+        ],
+        "suppress": []
+      }
+    }
+  },
+
+  {
+    "name": "Healthy Spending",
+    "priority": 20,
+    "conditions": {
+      "all": [
+        { "fact": "predictedSpending", "operator": "lessThan", "value": 20000 },
+        { "fact": "highVolatility", "operator": "equal", "value": false }
+      ]
+    },
+    "event": {
+      "type": "advice",
+      "params": {
+        "category": "spending",
+        "severity": "positive",
+        "message": "Your spending pattern looks healthy.",
+        "explanation": [
+          "Your total spending is within a reasonable range",
+          "Your expenses are relatively stable"
+        ],
+        "suppress": []
+      }
+    }
+  },
+
+  {
+    "name": "Savings Opportunity",
+    "priority": 10,
+    "conditions": {
+      "all": [
+        { "fact": "averageDailySpend", "operator": "lessThan", "value": 500 }
+      ]
+    },
+    "event": {
+      "type": "advice",
+      "params": {
+        "category": "savings",
+        "severity": "positive",
+        "message": "You have a strong opportunity to increase savings.",
+        "explanation": [
+          "Your daily spending is relatively low",
+          "You may be able to redirect surplus toward savings"
+        ],
+        "suppress": []
+      }
+    }
+  }
+]
