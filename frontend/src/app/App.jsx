@@ -7,6 +7,10 @@ import { useExpenses } from "../storage/useExpenses"
 import AddExpense from "../expenses/AddExpense"
 import ExpenseList from "../expenses/ExpenseList"
 import UnlockGate from "../auth/UnlockGate"
+import CsvImport from "../imports/CsvImport"
+import ReceiptImport from "../ocr/ReceiptImport"
+import VoiceImport from "../voice/VoiceImport"
+import { saveEncryptedExpense } from "../storage/secureExpenseStore"
 
 // Backup / Restore services
 import {
@@ -22,6 +26,60 @@ function InnerApp() {
   const { key, panic } = useCrypto()
 
   // --- Handlers ---
+
+  async function handleReceiptImport(data) {
+  if (!key) {
+    alert("Encryption key not available")
+    return
+  }
+
+  await saveEncryptedExpense(key, {
+    id: crypto.randomUUID(),
+    amount: data.amount,
+    category: data.category,
+    date: data.date,
+  })
+
+  reloadExpenses()
+}
+
+  async function handleVoiceImport(data) {
+  if (!key) {
+    alert("Encryption key not available")
+    return
+  }
+
+  await saveEncryptedExpense(key, {
+    id: crypto.randomUUID(),
+    amount: data.amount,
+    category: data.category,
+    date: data.date,
+  })
+
+  reloadExpenses()
+}
+
+  async function handleCsvImport(rows) {
+  if (!key) {
+    alert("Encryption key not available")
+    return
+  }
+
+  for (const row of rows) {
+    // Only import expenses (negative amounts)
+    if (row.amount >= 0) continue
+
+    await saveEncryptedExpense(key, {
+      id: crypto.randomUUID(),
+      amount: Math.abs(row.amount),
+      category: "imported",
+      description: row.description,
+      date: new Date(row.date).getTime(),
+    })
+  }
+
+  reloadExpenses()
+}
 
   async function handleBackup() {
     try {
@@ -157,8 +215,10 @@ function InnerApp() {
         <p style={{ color: "#555", fontSize: "14px", marginBottom: "16px" }}>
           Enter a transaction. Data is encrypted and stored locally.
         </p>
-
+        <VoiceImport onConfirm={handleVoiceImport} />
         <AddExpense onAdded={reloadExpenses} />
+        <ReceiptImport onConfirm={handleReceiptImport} />
+        <CsvImport onConfirm={handleCsvImport} />
 
         <div style={{ marginTop: "24px" }}>
           <ExpenseList expenses={expenses} />
