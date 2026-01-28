@@ -57,31 +57,57 @@ export function parseReceiptText(text) {
     }
   }
 
-  // =========================================================
-  // 2. SMART DATE DETECTION
+    // =========================================================
+  // 2. STRICT DATE DETECTION (NO GUESSING)
   // =========================================================
   let bestDate = null
-  
-  // Regex Matches:
-  // - 12/25/2025 or 25-12-2025 or 2025.12.25
-  // - 25 Dec 2025 or Dec 25, 2025
-  const dateRegex = /\b(\d{1,2}[-./]\d{1,2}[-./]\d{2,4})\b|\b(\d{1,2}\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*[\s,]*\d{2,4})\b/i
+
+  const monthMap = {
+    jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5,
+    jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11
+  }
+
+  const datePatterns = [
+    // YYYY-MM-DD or YYYY/MM/DD
+    {
+      regex: /\b(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})\b/,
+      parse: ([, y, m, d]) => [Number(y), Number(m) - 1, Number(d)]
+    },
+    // DD-MM-YYYY or DD/MM/YYYY
+    {
+      regex: /\b(\d{1,2})[-\/](\d{1,2})[-\/](\d{4})\b/,
+      parse: ([, d, m, y]) => [Number(y), Number(m) - 1, Number(d)]
+    },
+    // DD Mon YYYY
+    {
+      regex: /\b(\d{1,2})\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+(\d{4})\b/i,
+      parse: ([, d, mon, y]) => [Number(y), monthMap[mon.toLowerCase()], Number(d)]
+    }
+  ]
 
   for (const line of lines) {
-    const match = line.match(dateRegex)
-    if (match) {
-      // Normalize delimiters (2025.12.25 -> 2025/12/25) for better JS Date parsing
-      const dateStr = match[0].replace(/\./g, "/")
-      const dateObj = new Date(dateStr)
-      
-      // Sanity Check: 
-      // Date must be valid, after year 2000, and not too far in the future (e.g., < 2030)
-      if (!isNaN(dateObj.getTime()) && dateObj.getFullYear() > 2000 && dateObj.getFullYear() < 2030) {
+    for (const { regex, parse } of datePatterns) {
+      const match = line.match(regex)
+      if (!match) continue
+
+      const [year, month, day] = parse(match)
+      const dateObj = new Date(year, month, day)
+
+      // Strict validation (prevents overflow like 32 Jan)
+      if (
+        dateObj.getFullYear() === year &&
+        dateObj.getMonth() === month &&
+        dateObj.getDate() === day &&
+        year > 2000 &&
+        year < 2030
+      ) {
         bestDate = dateObj
-        break // Stop at the first valid date found (dates usually appear at the top of receipts)
+        break
       }
     }
+    if (bestDate) break
   }
+
 
   return {
     amount: bestAmount,
