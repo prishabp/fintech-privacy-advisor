@@ -22,6 +22,7 @@ export function analyzeReceiptText(text) {
     // Take the first non-empty, non-garbled line
     for (let line of lines) {
       const cleanLine = line.replace(/[^a-zA-Z0-9 &\-]/g, " ").trim()
+      // Filter out short noise or generic header text
       if (cleanLine.length > 3 && !cleanLine.match(/^[\W\d]+$/) && 
           !cleanLine.toLowerCase().includes('receipt')) {
         merchant = cleanLine.slice(0, 40)
@@ -52,7 +53,7 @@ export function analyzeReceiptText(text) {
     /cgst\s*:/i,
     /sgst\s*:/i,
     /change\s*:/i,
-    /balance\s*[^due]/i, // Block "balance" but not "balance due"
+    /balance\s*[^due]/i, // Block "balance" unless it says "balance due"
     /card\s*:/i,
     /upi\s*:/i,
     /cash\s*paid/i,
@@ -60,6 +61,7 @@ export function analyzeReceiptText(text) {
     /tip\s*:/i,
     /service\s*charge/i,
     /\d+\s*%\s*[\d.,]+/i, // Percentage amounts like "25% 8.25"
+    /^(cgst|sgst|igst).*/i, // Block lines starting with GST types
   ]
 
   // B. Strong Total Patterns (high confidence)
@@ -111,7 +113,12 @@ export function analyzeReceiptText(text) {
     
     // For each amount found in the line
     for (const match of matches) {
-      const amountStr = match[0].replace(/[₹$€,\s]/g, '')
+      // Clean up the amount string
+      let amountStr = match[0].replace(/[₹$€,\s]/g, '')
+      
+      // FIX: Remove 'X' or 'x' which are common OCR errors for the '₹' symbol
+      amountStr = amountStr.replace(/^x/i, '').replace(/x$/i, '')
+
       const val = parseFloat(amountStr)
       
       // Sanity checks
@@ -207,10 +214,10 @@ export function analyzeReceiptText(text) {
     }
     
     if (amounts.length > 0) {
-      // Sort descending and take a reasonable large amount (not necessarily largest)
+      // Sort descending
       amounts.sort((a, b) => b - a)
-      // Heuristic: often the total is one of the larger amounts but not necessarily the largest
-      // Try to find amount that looks like a total (has decimal places)
+      
+      // Heuristic: Try to find amount that looks like a total (has decimal places)
       for (const val of amounts) {
         if (val !== Math.floor(val)) { // Has decimal
           amount = val
@@ -227,52 +234,121 @@ export function analyzeReceiptText(text) {
   }
 
   // -----------------------------
-  // 4. ENHANCED DATE DETECTION
+  // 4. IMPROVED DATE DETECTION
   // -----------------------------
   let date = null
-  // Support multiple date formats including "12 Jul 2023"
-  const dateRegexes = [
-    /\b(\d{1,2}[-/]\d{1,2}[-/]\d{2,4})\b/, // DD/MM/YYYY or MM/DD/YYYY
-    /\b(\d{4}[-/]\d{1,2}[-/]\d{1,2})\b/, // YYYY-MM-DD
-    /\b(\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{4})\b/i, // "12 Jul 2023"
-    /\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2}\s*,\s*\d{4}\b/i, // "Jul 12, 2023"
+  const monthMap = {
+    jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5,
+    jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11
+  }
+
+  const datePatterns = [
+    // Pattern 1: "Date: DD Mon YYYY" (most common)
+    {
+      regex: /\bdate\s*[:=]?\s*(\d{1,2})\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+(\d{4})\b/i,
+      parse: ([, d, mon, y]) => ({year: Number(y), month: monthMap[mon.toLowerCase()], day: Number(d)})
+    },
+    // Pattern 2: "DD Mon YYYY" standalone
+    {
+      regex: /\b(\d{1,2})\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+(\d{4})\b/i,
+      parse: ([, d, mon, y]) => ({year: Number(y), month: monthMap[mon.toLowerCase()], day: Number(d)})
+    },
+    // Pattern 3: "Date: DD/MM/YYYY"
+    {
+      regex: /\bdate\s*[:=]?\s*(\d{1,2})[-\/](\d{1,2})[-\/](\d{4})\b/i,
+      parse: ([, d, m, y]) => ({year: Number(y), month: Number(m) - 1, day: Number(d)})
+    },
+    // Pattern 4: "DD/MM/YYYY" standalone
+    {
+      regex: /\b(\d{1,2})[-\/](\d{1,2})[-\/](\d{4})\b/,
+      parse: ([, d, m, y]) => ({year: Number(y), month: Number(m) - 1, day: Number(d)})
+    },
+    // Pattern 5: "YYYY-MM-DD"
+    {
+      regex: /\b(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})\b/,
+      parse: ([, y, m, d]) => ({year: Number(y), month: Number(m) - 1, day: Number(d)})
+    },
+    // Pattern 6: "MM/DD/YYYY" (US format)
+    {
+      regex: /\b(\d{1,2})[-\/](\d{1,2})[-\/](\d{4})\b/,
+      parse: ([, m, d, y]) => ({year: Number(y), month: Number(m) - 1, day: Number(d)})
+    }
   ]
 
-  for (const line of lines) {
-    for (const regex of dateRegexes) {
-      const m = line.match(regex)
-      if (m) {
-        const dateStr = m[0]
-        let d = null
+  // First pass: Look in lines with date context (Context Aware)
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].toLowerCase()
+    const prev = i > 0 ? lines[i-1].toLowerCase() : ''
+    const next = i < lines.length - 1 ? lines[i+1].toLowerCase() : ''
+    
+    // Check if this looks like a date line
+    const hasDateContext = line.includes('date') || prev.includes('date') || next.includes('date') ||
+                           line.includes('invoice') || prev.includes('invoice') || next.includes('invoice') ||
+                           line.includes('time') || prev.includes('time') || next.includes('time') ||
+                           (line.match(/\d{4}/) && (line.includes('jan') || line.includes('feb') || 
+                            line.includes('dec'))) // Short-circuit for Month names
+    
+    if (!hasDateContext) continue
+
+    for (const { regex, parse } of datePatterns) {
+      const match = lines[i].match(regex)
+      if (!match) continue
+
+      try {
+        const { year, month, day } = parse(match)
         
-        // Try parsing with Date first
-        d = new Date(dateStr)
+        // Use UTC to avoid timezone shifting
+        const dateObj = new Date(Date.UTC(year, month, day, 12, 0, 0))
         
-        // If that fails, try parsing "12 Jul 2023" format manually
-        if (isNaN(d.getTime())) {
-          const monthMap = {
-            jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5,
-            jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11
-          }
-          const parts = dateStr.toLowerCase().split(/\s+/)
-          if (parts.length >= 3) {
-            const day = parseInt(parts[0])
-            const month = monthMap[parts[1].substring(0, 3)]
-            const year = parseInt(parts[2])
-            if (!isNaN(day) && month !== undefined && !isNaN(year)) {
-              d = new Date(year, month, day)
-            }
-          }
-        }
-        
-        if (d && !isNaN(d.getTime())) {
-          date = d
+        // Strict validation
+        if (
+          dateObj.getUTCFullYear() === year &&
+          dateObj.getUTCMonth() === month &&
+          dateObj.getUTCDate() === day &&
+          year >= 2000 &&
+          year <= 2030 &&
+          month >= 0 && month <= 11 &&
+          day >= 1 && day <= 31
+        ) {
+          date = new Date(Date.UTC(year, month, day))
           break
         }
+      } catch (e) {
+        continue
       }
     }
     if (date) break
   }
+
+  // Second pass: Check all lines if first pass failed
+  if (!date) {
+    for (const line of lines) {
+      for (const { regex, parse } of datePatterns) {
+        const match = line.match(regex)
+        if (!match) continue
+
+        try {
+          const { year, month, day } = parse(match)
+          const dateObj = new Date(Date.UTC(year, month, day, 12, 0, 0))
+          
+          if (
+            dateObj.getUTCFullYear() === year &&
+            dateObj.getUTCMonth() === month &&
+            dateObj.getUTCDate() === day &&
+            year >= 2000 &&
+            year <= 2030
+          ) {
+            date = new Date(Date.UTC(year, month, day))
+            break
+          }
+        } catch (e) {
+          continue
+        }
+      }
+      if (date) break
+    }
+  }
+
 
   // -----------------------------
   // 5. INR CONVERSION
